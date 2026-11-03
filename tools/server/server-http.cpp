@@ -2,7 +2,7 @@
 #include "server-http.h"
 #include "server-common.h"
 
-#include <cpp-httplib/httplib.h>
+#include <httplib.h>
 
 #include <functional>
 #include <string>
