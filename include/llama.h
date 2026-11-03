@@ -943,6 +943,19 @@ extern "C" {
             struct llama_context * ctx,
               struct llama_batch   batch);
 
+    // Prepare a representative single-sequence graph without evaluating tensors or changing KV state.
+    // n_tokens must fit in the context and microbatch; n_outputs must be in [1, n_tokens].
+    // full_kv=false is supported for the standard KV cache; true uses its full extent.
+    // With allow_compile=false, GGML_STATUS_ABORTED means some pipelines need compilation.
+    // GGML_STATUS_FAILED indicates invalid input, an unsupported backend, or a preparation error.
+    LLAMA_API enum ggml_status llama_prepare_pipelines(
+            struct llama_context * ctx,
+                        uint32_t   n_tokens,
+                        uint32_t   n_outputs,
+                            bool   full_kv,
+                            bool   allow_compile,
+            struct ggml_backend_graph_prepare_result * result);
+
     // Set the number of threads used for decoding
     // n_threads is the number of threads used for generation (single token)
     // n_threads_batch is the number of threads used for prompt and batch processing (multiple tokens)

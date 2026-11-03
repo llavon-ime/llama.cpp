@@ -5,6 +5,7 @@
 #include "llama-impl.h"
 #include "llama-batch.h"
 #include "llama-io.h"
+#include "llama-kv-cache.h"
 #include "llama-memory.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
@@ -3431,6 +3432,53 @@ struct ggml_cgraph * llama_graph_reserve(
         mctx = memory->init_full();
     }
     return ctx->graph_reserve(n_tokens, n_seqs, n_outputs, mctx.get());
+}
+
+ggml_status llama_prepare_pipelines(
+        llama_context * ctx, uint32_t n_tokens, uint32_t n_outputs,
+        bool full_kv, bool allow_compile, ggml_backend_graph_prepare_result * result) {
+    if (!ctx || !result) {
+        return GGML_STATUS_FAILED;
+    }
+
+    *result = {};
+    if (n_tokens == 0 || n_tokens > llama_n_ubatch(ctx) ||
+            n_tokens > llama_n_ctx_seq(ctx) || n_outputs == 0 || n_outputs > n_tokens) {
+        return GGML_STATUS_FAILED;
+    }
+
+    ggml_backend_sched_t sched = ctx->get_sched();
+    struct scheduler_reset_guard {
+        ggml_backend_sched_t sched;
+
+        ~scheduler_reset_guard() {
+            ggml_backend_sched_reset(sched);
+        }
+    } reset{sched};
+
+    try {
+        llama_memory_context_ptr memory_context;
+        if (auto * memory = ctx->get_memory()) {
+            if (auto * kv = dynamic_cast<llama_kv_cache *>(memory)) {
+                memory_context = std::make_unique<llama_kv_cache_context>(kv, full_kv ? 0 : n_tokens, true);
+            } else {
+                if (!full_kv) {
+                    return GGML_STATUS_FAILED;
+                }
+                memory_context = memory->init_full();
+            }
+        }
+
+        ggml_cgraph * graph = ctx->graph_reserve(n_tokens, 1, n_outputs, memory_context.get());
+        if (!graph) {
+            return GGML_STATUS_ALLOC_FAILED;
+        }
+
+        return ggml_backend_sched_graph_prepare(sched, graph, allow_compile, result);
+    } catch (const std::exception & error) {
+        LLAMA_LOG_ERROR("%s: %s\n", __func__, error.what());
+        return GGML_STATUS_FAILED;
+    }
 }
 
 // llama adapter API

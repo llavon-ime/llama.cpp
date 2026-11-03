@@ -1126,6 +1126,11 @@ ggml_type llama_kv_cache::type_v() const {
     return layers[0].v->type;
 }
 
+uint32_t llama_kv_cache::get_n_kv_for_reserve(uint32_t n_tokens) const {
+    const uint32_t padding = std::max(n_pad, 256u);
+    return std::min(get_size(), std::max(padding, GGML_PAD(n_tokens, padding)));
+}
+
 uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
     uint32_t result = 0;
 
@@ -2359,10 +2364,10 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
 llama_kv_cache_context::llama_kv_cache_context(llama_memory_status status) : status(status) {}
 
 llama_kv_cache_context::llama_kv_cache_context(
-        llama_kv_cache * kv) : status(LLAMA_MEMORY_STATUS_SUCCESS), kv(kv) {
-    n_kv = kv->get_size();
+        llama_kv_cache * kv, uint32_t n_tokens, bool single_sequence) : status(LLAMA_MEMORY_STATUS_SUCCESS), kv(kv) {
+    n_kv = n_tokens ? kv->get_n_kv_for_reserve(n_tokens) : kv->get_size();
 
-    const uint32_t n_stream = kv->get_n_stream();
+    const uint32_t n_stream = single_sequence ? 1u : kv->get_n_stream();
 
     // create a dummy slot info - the actual data is irrelevant. we just need to build the graph
     sinfos.resize(1);

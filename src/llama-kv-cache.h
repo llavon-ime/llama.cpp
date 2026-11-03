@@ -160,6 +160,7 @@ public:
     //
 
     uint32_t get_n_kv(const slot_info & sinfo) const;
+    uint32_t get_n_kv_for_reserve(uint32_t n_tokens) const;
 
     // get views of the current state of the cache
     ggml_tensor * get_k(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const;
@@ -315,9 +316,9 @@ public:
     // used for errors
     llama_kv_cache_context(llama_memory_status status);
 
-    // used to create a full-cache context
+    // used to create a graph reservation context; n_tokens=0 uses the full cache
     llama_kv_cache_context(
-            llama_kv_cache * kv);
+            llama_kv_cache * kv, uint32_t n_tokens = 0, bool single_sequence = false);
 
     // used to create an update context
     llama_kv_cache_context(
