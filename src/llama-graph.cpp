@@ -974,8 +974,16 @@ ggml_tensor * llm_graph_context::build_cvec(
 ggml_tensor * llm_graph_context::build_lora_mm(
           ggml_tensor * w,
           ggml_tensor * cur,
-          ggml_tensor * w_s) const {
-    ggml_tensor * res = ggml_mul_mat(ctx0, w, cur);
+          ggml_tensor * w_s,
+              int64_t   output_start,
+              int64_t   output_count) const {
+    const auto output_view = [&](ggml_tensor * tensor) {
+        if (output_count == 0 || (output_start == 0 && output_count == tensor->ne[1])) return tensor;
+        GGML_ASSERT(output_start >= 0 && output_count > 0 && output_start + output_count <= tensor->ne[1]);
+        return ggml_view_2d(ctx0, tensor, tensor->ne[0], output_count,
+                tensor->nb[1], output_start * tensor->nb[1]);
+    };
+    ggml_tensor * res = ggml_mul_mat(ctx0, output_view(w), cur);
 
     for (const auto & lora : *loras) {
         llama_adapter_lora_weight * lw = lora.first->get_weight(w);
@@ -987,7 +995,7 @@ ggml_tensor * llm_graph_context::build_lora_mm(
         const float scale = lw->get_scale(lora.first->alpha, adapter_scale);
 
         ggml_tensor * ab_cur = ggml_mul_mat(
-                ctx0, lw->b,
+                ctx0, output_view(lw->b),
                 ggml_mul_mat(ctx0, lw->a, cur)
                 );
 
@@ -996,6 +1004,9 @@ ggml_tensor * llm_graph_context::build_lora_mm(
     }
 
     if (w_s) {
+        if (output_count != 0) {
+            w_s = ggml_view_1d(ctx0, w_s, output_count, output_start * w_s->nb[0]);
+        }
         res = ggml_mul(ctx0, res, w_s);
     }
 

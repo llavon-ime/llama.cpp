@@ -329,6 +329,14 @@ extern "C" {
     // NOTE: changing the default values of parameters marked as [EXPERIMENTAL] may cause crashes or incorrect results in certain configurations
     //       https://github.com/ggml-org/llama.cpp/pull/7544
     struct llama_context_params {
+        // Optional contiguous output head for Llama decoders. Zero count keeps
+        // the full vocabulary. Input token IDs and embeddings remain unchanged.
+        // Restricted contexts return output_count floats per logits row, starting
+        // at global token output_start. Use custom sampling; llama samplers and
+        // training/embedding APIs require a full-vocabulary context.
+        uint32_t output_start;
+        uint32_t output_count;
+
         uint32_t n_ctx;             // text context, 0 = from model
         uint32_t n_batch;           // logical maximum batch size that can be submitted to llama_decode
         uint32_t n_ubatch;          // physical maximum batch size
@@ -991,12 +999,14 @@ extern "C" {
     // The logits for which llama_batch.logits[i] != 0 are stored contiguously
     // in the order they have appeared in the batch.
     // Rows: number of tokens for which llama_batch.logits[i] != 0
-    // Cols: n_vocab
+    // Cols: llama_n_output_tokens(ctx). Global token IDs begin at llama_output_token_start(ctx).
     // TODO: deprecate in favor of llama_get_logits_ith() (ref: https://github.com/ggml-org/llama.cpp/pull/14853#issuecomment-3113143522)
+    LLAMA_API uint32_t llama_n_output_tokens(const struct llama_context * ctx);
+    LLAMA_API uint32_t llama_output_token_start(const struct llama_context * ctx);
     LLAMA_API float * llama_get_logits(struct llama_context * ctx);
 
     // Logits for the ith token. For positive indices, Equivalent to:
-    // llama_get_logits(ctx) + ctx->output_ids[i]*n_vocab
+    // llama_get_logits(ctx) + ctx->output_ids[i]*llama_n_output_tokens(ctx)
     // Negative indices can be used to access logits in reverse order, -1 is the last logit.
     // returns NULL for invalid ids.
     LLAMA_API float * llama_get_logits_ith(struct llama_context * ctx, int32_t i);

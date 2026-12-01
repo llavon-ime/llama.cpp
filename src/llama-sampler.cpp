@@ -804,6 +804,11 @@ struct llama_sampler * llama_sampler_chain_init(struct llama_sampler_chain_param
 }
 
 llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
+    if (llama_output_token_start(ctx) != 0 ||
+        llama_n_output_tokens(ctx) != llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)))) {
+        LLAMA_LOG_ERROR("%s: samplers require a full vocabulary context\n", __func__);
+        return LLAMA_TOKEN_NULL;
+    }
     const llama_token   sampled_token  = llama_get_sampled_token_ith     (ctx, idx);
     const float *       sampled_probs  = llama_get_sampled_probs_ith     (ctx, idx);
     const float *       sampled_logits = llama_get_sampled_logits_ith    (ctx, idx);

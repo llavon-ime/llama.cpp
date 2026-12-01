@@ -234,7 +234,7 @@ llama_model_llama::graph<embed>::graph(const llama_model & model, const llm_grap
 
     if constexpr (!embed) {
         // lm_head
-        cur = build_lora_mm(model.output, cur);
+        cur = build_lora_mm(model.output, cur, nullptr, cparams.output_start, cparams.output_count);
 
         cb(cur, "result_output", -1);
         res->t_logits = cur;

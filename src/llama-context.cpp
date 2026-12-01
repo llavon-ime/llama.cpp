@@ -38,6 +38,18 @@ llama_context::llama_context(
 
     const auto & hparams = model.hparams;
 
+    const auto vocabulary = model.vocab.n_tokens();
+    cparams.output_start = params.output_start;
+    cparams.output_count = params.output_count == 0 ? vocabulary : params.output_count;
+    if (cparams.output_start >= vocabulary || cparams.output_count > vocabulary - cparams.output_start ||
+        (params.output_count == 0 && params.output_start != 0)) {
+        throw std::runtime_error("invalid output vocabulary range");
+    }
+    if ((cparams.output_start != 0 || cparams.output_count != vocabulary) &&
+        (model.arch != LLM_ARCH_LLAMA || params.embeddings || params.n_samplers != 0)) {
+        throw std::runtime_error("restricted output requires a Llama decoder without embeddings or samplers");
+    }
+
     cparams.n_seq_max = std::max(1u, params.n_seq_max);
     if (cparams.n_seq_max > LLAMA_MAX_SEQ) {
         throw std::runtime_error("n_seq_max must be <= " + std::to_string(LLAMA_MAX_SEQ));
@@ -810,7 +822,7 @@ float * llama_context::get_logits_ith(int32_t i) {
         }
 
         const int64_t j = output_resolve_row(i);
-        return logits.data + j*model.vocab.n_tokens();
+        return logits.data + j*cparams.output_count;
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: invalid logits id %d, reason: %s\n", __func__, i, err.what());
 #ifndef NDEBUG
@@ -1033,6 +1045,10 @@ void llama_context::set_abort_callback(bool (*abort_callback)(void * data), void
 }
 
 void llama_context::set_embeddings(bool value) {
+    if (value && (cparams.output_start != 0 || cparams.output_count != model.vocab.n_tokens())) {
+        LLAMA_LOG_ERROR("%s: embeddings require a full vocabulary context\n", __func__);
+        return;
+    }
     LLAMA_LOG_DEBUG("%s: value = %d\n", __func__, value);
 
     cparams.embeddings = value;
@@ -1067,6 +1083,10 @@ void llama_context::set_warmup(bool value) {
 }
 
 bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+    if (sampler && (cparams.output_start != 0 || cparams.output_count != model.vocab.n_tokens())) {
+        LLAMA_LOG_ERROR("%s: samplers require a full vocabulary context\n", __func__);
+        return false;
+    }
     if (!sampler && sampling.samplers.count(seq_id) == 0) {
         return true;
     }
@@ -1242,6 +1262,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 }
 
 int llama_context::encode(const llama_batch & batch_inp) {
+    if (cparams.output_start != 0 || cparams.output_count != model.vocab.n_tokens()) {
+        LLAMA_LOG_ERROR("%s: encoding requires a full vocabulary context\n", __func__);
+        return -1;
+    }
     GGML_ASSERT((!batch_inp.token && batch_inp.embd) || (batch_inp.token && !batch_inp.embd)); // NOLINT
 
     if (batch_inp.n_tokens == 0) {
@@ -1252,7 +1276,7 @@ int llama_context::encode(const llama_batch & batch_inp) {
     const auto & hparams = model.hparams;
 
     const int64_t n_embd  = hparams.n_embd_inp();
-    const int64_t n_vocab = model.vocab.n_tokens();
+    const int64_t n_vocab = cparams.output_count;
 
     // note: during encode, we always pass the full sequence starting from pos = 0
     if (!balloc->init(batch_inp, model.vocab, nullptr, n_embd, cparams.kv_unified ? LLAMA_MAX_SEQ : cparams.n_seq_max, true)) {
@@ -1547,7 +1571,7 @@ int llama_context::decode(const llama_batch & batch_inp) {
     const auto & vocab   = model.vocab;
     const auto & hparams = model.hparams;
 
-    const int64_t n_vocab = vocab.n_tokens();
+    const int64_t n_vocab = cparams.output_count;
     const int64_t n_embd  = hparams.n_embd_inp();
 
     // when computing embeddings, all tokens are output
@@ -1893,7 +1917,7 @@ uint32_t llama_context::output_reserve(int32_t n_outputs) {
     const int64_t n_outputs_max = std::max<int64_t>(n_outputs, n_seq_max());
 
     const auto n_batch    = cparams.n_batch;
-    const auto n_vocab    = vocab.n_tokens();
+    const auto n_vocab    = cparams.output_count;
     const auto n_embd_out = hparams.n_embd_out();
 
     bool has_logits = true;
@@ -2016,7 +2040,7 @@ uint32_t llama_context::output_reserve(int32_t n_outputs) {
 }
 
 void llama_context::output_reorder() {
-    const uint64_t n_vocab = model.vocab.n_tokens();
+    const uint64_t n_vocab = cparams.output_count;
     const uint64_t n_embd  = model.hparams.n_embd;
 
     for (size_t s = 0; s < output_swaps.size(); ++s) {
@@ -2933,6 +2957,7 @@ static void llama_set_param(struct ggml_tensor * tensor, llama_opt_param_filter 
 }
 
 void llama_context::opt_init(struct llama_model * model, struct llama_opt_params lopt_params) {
+    GGML_ASSERT(cparams.output_start == 0 && cparams.output_count == this->model.vocab.n_tokens());
     GGML_ASSERT(!opt_ctx);
     model->hparams.n_ctx_train = lopt_params.n_ctx_train > 0 ? lopt_params.n_ctx_train : n_ctx();
     const uint32_t n_batch     = std::min(this->n_batch(),  model->hparams.n_ctx_train);
@@ -3136,6 +3161,8 @@ void llama_context::opt_epoch(
 
 llama_context_params llama_context_default_params() {
     llama_context_params result = {
+        /*.output_start                =*/ 0,
+        /*.output_count                =*/ 0,
         /*.n_ctx                       =*/ 512,
         /*.n_batch                     =*/ 2048,
         /*.n_ubatch                    =*/ 512,
@@ -3335,6 +3362,14 @@ void llama_set_warmup(llama_context * ctx, bool warmup) {
 
 void llama_synchronize(llama_context * ctx) {
     ctx->synchronize();
+}
+
+uint32_t llama_n_output_tokens(const llama_context * ctx) {
+    return ctx->get_cparams().output_count;
+}
+
+uint32_t llama_output_token_start(const llama_context * ctx) {
+    return ctx->get_cparams().output_start;
 }
 
 float * llama_get_logits(llama_context * ctx) {
